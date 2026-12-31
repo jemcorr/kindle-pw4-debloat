@@ -11,12 +11,14 @@ Measured on PW4 (amzn,imx6sll-rex, FW 5.18.1):
 
 Modes:
   balanced - stock KOReader waveform selection (GLR16 partial, GC16 full)
-  fast     - DU on non-dithered partial (text) updates; GC16 full updates and
-             dithered/image regions stay on stock waveforms.
-             A clean GC16 full refresh is ensured every DFULL_REFRESH_COUNT pages.
-  turbo    - A2 on non-dithered partial/UI/fast updates (rapid skimming / UI);
+  fast     - DU on non-dithered partial (text) and UI/flashui updates; GC16 full
+             updates and dithered/image regions stay on stock waveforms.
+             A clean GC16 full refresh is ensured every DFULL_REFRESH_COUNT pages,
+             and UI refreshes fall through to stock GL16/GLR16 every 16 updates.
+  turbo    - A2 on non-dithered partial/UI/flashui/fast updates (rapid skimming / UI);
              full and dithered updates stay on stock waveforms.
-             A clean GC16 full refresh is ensured every DFULL_REFRESH_COUNT pages.
+             A clean GC16 full refresh is ensured every DFULL_REFRESH_COUNT pages,
+             and UI refreshes fall through to stock GL16/GLR16 every 16 updates.
 
 Optional companion toggle forces EPDC temperature_override to 34 C (bin 11),
 then restores 4096 (ambient) on suspend and exit.
@@ -51,6 +53,8 @@ local _ = type(gettext) == "function" and gettext or function(s) return s end
 
 -- Keep clean GC16 full refreshes at least this often in fast/turbo modes.
 local DFULL_REFRESH_COUNT = 18
+-- Fall through to stock refreshUIImp every N DU/A2 UI updates to prevent ghosting.
+local UI_DU_CLEAN_EVERY = 16
 
 local TEMP_AMBIENT = 4096
 local TEMP_BIN11 = 34
@@ -72,6 +76,7 @@ local VALID_MODES = {
 local current_mode = "balanced"
 local temp_override_enabled = false
 local partial_count = 0
+local ui_du_count = 0
 local saved_full_refresh_count = nil
 
 local function settings_get(key, default)
@@ -158,6 +163,7 @@ local function set_mode(mode)
     if not VALID_MODES[mode] then return end
     current_mode = mode
     partial_count = 0
+    ui_du_count = 0
     settings_set("pw4_speed_mode", mode)
     if mode == "balanced" then
         restore_fast_cadence()
@@ -196,6 +202,7 @@ end
 
 local orig_partial_imp = Screen.refreshPartialImp
 local orig_ui_imp = Screen.refreshUIImp
+local orig_flash_ui_imp = Screen.refreshFlashUIImp
 local orig_fast_imp = Screen.refreshFastImp
 local orig_full_imp = Screen.refreshFullImp
 local orig_flash_partial_imp = Screen.refreshFlashPartialImp
@@ -229,14 +236,38 @@ end
 
 if type(orig_ui_imp) == "function" then
     Screen.refreshUIImp = function(self, x, y, w, h, dither)
-        if current_mode == "turbo" and not dither then
+        if (current_mode == "fast" or current_mode == "turbo") and not dither then
+            local next_count = ui_du_count + 1
+            if UI_DU_CLEAN_EVERY > 0 and next_count >= UI_DU_CLEAN_EVERY then
+                ui_du_count = 0
+                return orig_ui_imp(self, x, y, w, h, dither)
+            end
             local ok, did = pcall(function()
-                local wf = waveform(self, "waveform_a2", WF_FALLBACK.a2)
-                return send_refresh(self, false, wf, x, y, w, h, dither)
+                local wf
+                if current_mode == "fast" then
+                    wf = waveform(self, "waveform_fast", WF_FALLBACK.fast)
+                else
+                    wf = waveform(self, "waveform_a2", WF_FALLBACK.a2)
+                end
+                return send_refresh(self, false, wf, x, y, w, h, false)
             end)
-            if ok and did == true then return end
+            if ok and did == true then
+                ui_du_count = next_count
+                return
+            end
         end
         return orig_ui_imp(self, x, y, w, h, dither)
+    end
+end
+
+if type(orig_flash_ui_imp) == "function" then
+    Screen.refreshFlashUIImp = function(self, x, y, w, h, dither)
+        if (current_mode == "fast" or current_mode == "turbo") and not dither then
+            if type(self.refreshUIImp) == "function" then
+                return self:refreshUIImp(x, y, w, h, dither)
+            end
+        end
+        return orig_flash_ui_imp(self, x, y, w, h, dither)
     end
 end
 
@@ -256,6 +287,7 @@ end
 if type(orig_full_imp) == "function" then
     Screen.refreshFullImp = function(self, x, y, w, h, dither)
         partial_count = 0
+        ui_du_count = 0
         return orig_full_imp(self, x, y, w, h, dither)
     end
 end
@@ -263,6 +295,7 @@ end
 if type(orig_flash_partial_imp) == "function" then
     Screen.refreshFlashPartialImp = function(self, x, y, w, h, dither)
         partial_count = 0
+        ui_du_count = 0
         return orig_flash_partial_imp(self, x, y, w, h, dither)
     end
 end
@@ -361,6 +394,7 @@ local function make_speed_menu_item()
             {
                 text = _("Enable performance optimizations"),
                 keep_menu_open = true,
+                check_callback_updates_menu = true,
                 checked_func = is_perf_active,
                 help_text = _("Toggles all PW4 upgrades live: eMMC noop/128KB, VM tunables, Ring-0 touch boost (kindle_input_boost.ko), RAM custom DC-balanced waveform, and EPDC keep-warm."),
                 callback = function(touchmenu_instance)
@@ -371,6 +405,7 @@ local function make_speed_menu_item()
             {
                 text = _("  Persist on boot"),
                 keep_menu_open = true,
+                check_callback_updates_menu = true,
                 enabled_func = is_perf_active,
                 checked_func = is_persist_on_boot,
                 help_text = _("Automatically re-enables all PW4 performance optimizations on every boot (via /mnt/us/extensions/hw-tune/PERSIST_ON_BOOT). Uncheck to boot stock."),
@@ -383,6 +418,7 @@ local function make_speed_menu_item()
             {
                 text = _("Waveform: Ultra (265ms GL16 / 171ms DU)"),
                 keep_menu_open = true,
+                check_callback_updates_menu = true,
                 enabled_func = is_perf_active,
                 checked_func = function() return get_wfm_profile() == "ultra" end,
                 callback = function(touchmenu_instance)
@@ -393,6 +429,7 @@ local function make_speed_menu_item()
             {
                 text = _("Waveform: Fast (336ms GL16 / 183ms DU)"),
                 keep_menu_open = true,
+                check_callback_updates_menu = true,
                 enabled_func = is_perf_active,
                 checked_func = function() return get_wfm_profile() == "fast" end,
                 separator = true,
@@ -404,6 +441,7 @@ local function make_speed_menu_item()
             {
                 text = _("Refresh: Balanced (16-gray GL16/GLR16)"),
                 keep_menu_open = true,
+                check_callback_updates_menu = true,
                 checked_func = function() return current_mode == "balanced" end,
                 callback = function(touchmenu_instance)
                     pcall(set_mode, "balanced")
@@ -413,6 +451,7 @@ local function make_speed_menu_item()
             {
                 text = _("Refresh: Fast Text (1-bit DU)"),
                 keep_menu_open = true,
+                check_callback_updates_menu = true,
                 checked_func = function() return current_mode == "fast" end,
                 callback = function(touchmenu_instance)
                     pcall(set_mode, "fast")
@@ -422,6 +461,7 @@ local function make_speed_menu_item()
             {
                 text = _("Refresh: Turbo (A2, skimming/UI)"),
                 keep_menu_open = true,
+                check_callback_updates_menu = true,
                 checked_func = function() return current_mode == "turbo" end,
                 callback = function(touchmenu_instance)
                     pcall(set_mode, "turbo")
@@ -431,6 +471,7 @@ local function make_speed_menu_item()
             {
                 text = _("EPDC temperature override (34 C, bin 11)"),
                 keep_menu_open = true,
+                check_callback_updates_menu = true,
                 checked_func = function() return temp_override_enabled end,
                 help_text = _("Forces EPDC temperature_override to 34 C (bin 11) for stock waveform speedup. Restores 4096 (ambient) on suspend and exit."),
                 callback = function(touchmenu_instance)

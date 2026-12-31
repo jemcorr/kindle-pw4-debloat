@@ -91,16 +91,17 @@ Do not cross from Track A into Track B until Track A is benchmarked and the user
      - On `idle`/`suspend`, restores `soc:busfreq=1` and resets EPDC `temperature_override=4096` (ambient).
   2. **`touch_boost.lua`** (`/mnt/us/extensions/hw-tune/touch_boost.lua`):
      - Blocks with near-zero idle overhead on `/dev/input/event2` and writes `1` to `/sys/devices/system/cpu/cpufreq/ondemand/override` on touch events.
-  3. **`2-pw4-fast-refresh.lua`** (KOReader user patch):
-     - Applies PW4 fast-refresh / low-latency page-turn tuning (eliminating double-tap latency and optimizing EPDC update behavior).
+  3. **`2-pw4-fast-refresh.lua` & `2-pw4-snappy-ui.lua`** (KOReader user patches):
+     - `2-pw4-fast-refresh.lua`: PW4 fast-refresh / low-latency page-turn and non-dithered UI tuning (DU/A2 with 16-update periodic clean refresh, `dither=true` pass-through, and Settings → Device → PW4 Speed Mode menu).
+     - `2-pw4-snappy-ui.lua`: region-bound popout closes (`TouchMenu`/`Menu`/`ReaderHighlight`), fast regional `DU` highlight dragging + clean release, `Input:inhibitInputUntil` rapid-tap lockout capping, 20 s `KindlePowerD` LIPC cache, and `mtime`-memoized `FileChooser` folder counts.
   4. **`koreader_tmpfs_cache.sh`**:
      - Moves KOReader's hot cache/SQLite workload onto `tmpfs` to bypass `fuse.fsp -> vfat -> loop0` overhead on `/mnt/us`.
-  5. **`--framework_stop` launch & KOReader tuning**:
-     - Configure `/mnt/us/documents/koreader.sh` (keep a `.bak` copy) to launch KOReader with `--framework_stop` and invoke `hw-tune.sh` hooks. Stopping Amazon's Java `cvm`, `kppmainapp`, `pillow`, and `kb` frees RAM and prevents `cvm_*.core` crash loops and random reboots.
-     - Persist KOReader latency/plugin/Wi-Fi settings in `/mnt/us/koreader/defaults.persistent.lua` (e.g. `auto_restore_wifi = false`, disable double-tap delay on page-turn zones, disable `cre_header_auto_refresh`, trim unused plugins).
+  5. **`--framework_stop` launch & KOReader UI tuning (`apply_koreader_ui_tune.sh`)**:
+     - Configure `/mnt/us/documents/koreader.sh` (keep a `.bak` copy) to launch KOReader with `--framework_stop` and invoke `hw-tune.sh` + `koreader_tmpfs_cache.sh` hooks. Stopping Amazon's Java `cvm`, `kppmainapp`, `pillow`, and `kb` frees RAM and prevents `cvm_*.core` crash loops and random reboots.
+     - Run `apply_koreader_ui_tune.sh apply` while KOReader is closed to set `flash_ui = false`, `avoid_flashing_ui = true`, `anti_alias_ui = false`, `cre_header_auto_refresh = 0`, `ges_hold_interval_ms = 320`, `auto_restore_wifi = false`, and `plugins_disabled` in `/mnt/us/koreader/settings.reader.lua`, plus `FOLLOW_LINK_TIMEOUT = 0` / `DELAY_CLEAR_HIGHLIGHT_S = 0.1` in `/mnt/us/koreader/defaults.custom.lua` (note: KOReader `v2026.03` reads `defaults.custom.lua`, not `defaults.persistent.lua`).
 - **Revert Track A:**
-  1. Run `/mnt/us/extensions/hw-tune/hw-tune.sh revert`.
-  2. Remove `/mnt/us/koreader/defaults.persistent.lua`, `2-pw4-fast-refresh.lua`, and `koreader_tmpfs_cache.sh` hooks.
+  1. Run `/mnt/us/extensions/hw-tune/hw-tune.sh revert` and `apply_koreader_ui_tune.sh revert`.
+  2. Remove `2-pw4-fast-refresh.lua`, `2-pw4-snappy-ui.lua`, and `koreader_tmpfs_cache.sh` hooks.
   3. Restore `/mnt/us/documents/koreader.sh.bak` and reboot.
 
 ### Track B — Dangerous / High-Risk (Explicit User Sign-Off Required)

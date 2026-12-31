@@ -67,19 +67,24 @@ ssh -i "$KINDLE_KEY" -p 2222 "root@$KINDLE_HOST" 'tar czf - /etc/upstart /mnt/us
 ```
 
 ### Track A — Safe / Reversible (Zero rootfs writes, 100% `/mnt/us`)
-Deploys the state-machine tuner (`hw-tune.sh`), zero-idle userspace `touch_boost.lua`, EPDC PMIC keep-warm helper, and the KOReader **Settings → Device → PW4 Speed Mode** patch:
+Deploys the state-machine tuner (`hw-tune.sh`), zero-idle userspace `touch_boost.lua`, EPDC PMIC keep-warm helper, KOReader UI responsiveness config (`apply_koreader_ui_tune.sh`), and the KOReader patches (**PW4 Speed Mode** + **PW4 Snappy UI**):
 ```bash
 ssh -i "$KINDLE_KEY" -p 2222 "root@$KINDLE_HOST" 'mkdir -p /mnt/us/extensions/hw-tune /mnt/us/koreader/patches'
 scp -O -i "$KINDLE_KEY" -P 2222 \
   scripts/hw-tune.sh scripts/touch_boost.lua scripts/load_fast_wfm.sh \
   scripts/set_epdc_pwrdown.lua scripts/koreader_tmpfs_cache.sh \
+  scripts/apply_koreader_ui_tune.sh \
   "root@$KINDLE_HOST:/mnt/us/extensions/hw-tune/"
 scp -O -i "$KINDLE_KEY" -P 2222 \
   scripts/patches/2-pw4-fast-refresh.lua \
+  scripts/patches/2-pw4-snappy-ui.lua \
   "root@$KINDLE_HOST:/mnt/us/koreader/patches/"
 
 # Activate Track A (reverts cleanly with `hw-tune.sh revert` or reboot)
 ssh -i "$KINDLE_KEY" -p 2222 "root@$KINDLE_HOST" 'chmod +x /mnt/us/extensions/hw-tune/*.sh && /mnt/us/extensions/hw-tune/hw-tune.sh active'
+
+# Apply KOReader UI settings (close KOReader first so it does not overwrite settings.reader.lua on exit)
+ssh -i "$KINDLE_KEY" -p 2223 "root@$KINDLE_HOST" 'sh /mnt/us/extensions/hw-tune/apply_koreader_ui_tune.sh apply'
 ```
 
 ### Track B — Dangerous / High-Risk (Rootfs Debloat, RAM Custom Waveforms, Ring-0 LKM)
@@ -159,7 +164,9 @@ Inside KOReader, toggle everything live (including **Persist on boot** and **Ult
 ### Track A — Safe / Reversible (Zero rootfs writes, zero `.ko`s, 100% `/mnt/us`)
 - [scripts/hw-tune.sh](./scripts/hw-tune.sh) — master state-machine controller (`active|idle|suspend|revert|status|is-active`): `noop`/`rotational=0`/`read_ahead_kb=128` eMMC, VM/zram tunables, `touch_boost.lua` or Ring-0 `kindle_input_boost.ko`, RAM waveform load/revert, EPDC `pwrdown_delay`, leaf daemon stop.
 - [scripts/touch_boost.lua](./scripts/touch_boost.lua) — zero-idle blocking `/dev/input/event2` listener pulsing Lab126's built-in `ondemand/override`.
-- [scripts/patches/2-pw4-fast-refresh.lua](./scripts/patches/2-pw4-fast-refresh.lua) — KOReader patch adding **Settings → Device → PW4 Speed Mode** (master enable/disable toggle, Persist on boot, Ultra/Fast waveform selector, Balanced / Fast Text `DU` / Turbo `A2` refresh modes, and auto-reverting `34°C` bin 11 toggle).
+- [scripts/patches/2-pw4-fast-refresh.lua](./scripts/patches/2-pw4-fast-refresh.lua) — KOReader patch adding **Settings → Device → PW4 Speed Mode** (master enable/disable toggle, Persist on boot, Ultra/Fast waveform selector, Balanced / Fast Text `DU` / Turbo `A2` refresh modes for both reading and non-dithered UI with 16-update periodic clean refresh, and auto-reverting `34°C` bin 11 toggle).
+- [scripts/patches/2-pw4-snappy-ui.lua](./scripts/patches/2-pw4-snappy-ui.lua) — KOReader UI responsiveness patch: region-bound popout closes (`TouchMenu`/`Menu`/`ReaderHighlight`), fast regional `DU` highlight dragging with clean `ui` release, `Input:inhibitInputUntil` rapid-tap lockout capping, 20 s `KindlePowerD` LIPC battery cache, and `mtime`-memoized `FileChooser` folder counts.
+- [scripts/apply_koreader_ui_tune.sh](./scripts/apply_koreader_ui_tune.sh) — reversible `apply|revert|status` script updating `settings.reader.lua` (`flash_ui=false`, `avoid_flashing_ui=true`, `anti_alias_ui=false`, `cre_header_auto_refresh=0`, `ges_hold_interval_ms=320`, unused PW4 plugins disabled) and `defaults.custom.lua`.
 - [scripts/koreader_tmpfs_cache.sh](./scripts/koreader_tmpfs_cache.sh) — binds `/mnt/us/koreader/cache` onto `tmpfs` (bypasses FUSE overhead; `.sdr` and `statistics.sqlite3` stay safely on flash).
 - [scripts/set_epdc_pwrdown.lua](./scripts/set_epdc_pwrdown.lua) — userspace `MXCFB_SET_PWRDOWN_DELAY` helper.
 - [scripts/sync_books.sh](./scripts/sync_books.sh) — wireless `tar`-over-SSH book push & KOReader stats/SDR backup (no micro-USB needed).
