@@ -23,6 +23,25 @@ Before running anything here, make sure you have:
 
 ---
 
+## Other Kindle Models (Untested)
+
+> **As-is notice:** Everything in this repository was developed and verified on **one single Kindle Paperwhite 4** (`amzn,imx6sll-rex`, rev 1.1, FW `5.18.1`). Nothing here has been tested on any other Kindle model. `scripts/verify_device.sh` intentionally stops on non-PW4 devices—if you adapt any step to another model, verify every sysfs path, Upstart dependency, and panel/kernel detail first (or instruct your coding agent to audit your device read-only before running anything destructive).
+
+Amazon changed both SoC vendors and Linux kernel trees across Kindle generations:
+
+| Kindle Family | SoC | Linux Kernel | EPDC Driver | Init |
+| --- | --- | --- | --- | --- |
+| **PW4 (10th Gen, 2018) & Basic 10th Gen (`KT4`)** | NXP `i.MX6SLL` | `4.1.15-lab126` | `mxc_epdc_v2_fb` | Upstart `0.6.6` |
+| **Oasis 2 / Oasis 3 (9th–10th Gen)** | NXP `i.MX7S` / `i.MX7D` | `4.14.x-lab126` | `mxc_epdc_v2_fb` | Upstart `0.6.6` |
+| **PW5 (11th), PW6 (12th), Scribe, Basic 11th (`KT5`)** | MediaTek `MT8110` / `MT8113` | `4.9.77-lab126` | MediaTek EPDC (different) | Upstart `0.6.6` |
+
+What **might** transfer vs. what requires per-device work:
+- **Likely portable across jailbroken Kindles (NXP & MediaTek):** Upstart `0.6.6` debloat methodology & `:2223` recovery SSH (audit your model's `/etc/upstart/` first—do not blindly copy PW4's 60-job list), `/etc/hosts` sinkhole, `/mnt/us/WIFI_NO_NET_PROBE`, KOReader `--framework_stop`, `koreader_tmpfs_cache.sh`, `sync_books.sh`, and eMMC/VM queue tuning (verify `mmcblk0` vs `mmcblk1`).
+- **Likely portable across NXP Kindles (`KT4`, `Oasis 2/3`) with edits:** `touch_boost.lua`, `set_epdc_pwrdown.lua`, `2-pw4-fast-refresh.lua` (adapt `Device.model`, `/dev/input/event*`, and EPDC sysfs paths), and RAM `.wrf` hot-reload via `/proc/eink/waveform/source`. **Never load PW4's `.wrf` onto another model**—always generate from that device's own `/proc/eink/waveform/data`.
+- **PW4 `4.1.15-lab126` specific:** `kindle_input_boost.ko` is tied to `4.1.15-lab126` `vermagic`, live `CONFIG_MODVERSIONS` CRCs, and `goodix-ts`; it must be rebuilt against your device's kernel headers and live CRCs.
+
+---
+
 ## Quick Start
 
 > **Using an AI coding agent?** Point your agent at [AGENTS.md](./AGENTS.md)—it contains the complete step-by-step runbook, safety gates, and rollback rules.
