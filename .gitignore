@@ -1,0 +1,16 @@
+backups/
+probe/
+kernel/kindle_input_boost/.cache/
+kernel/kindle_input_boost/*.o
+kernel/kindle_input_boost/*.ko
+kernel/kindle_input_boost/*.mod.c
+kernel/kindle_input_boost/modules.order
+kernel/kindle_input_boost/Module.symvers
+kernel/kindle_input_boost/Module.symvers.live
+kernel/kindle_input_boost/.pw4_genksyms.symvers
+kernel/kindle_input_boost/.*.cmd
+kernel/kindle_input_boost/.tmp_versions/
+tools/*.wrf
+tools/*.wrf.gz
+__pycache__/
+*.pyc

@@ -1,0 +1,75 @@
+{
+  "epd_temp": "temp_index=9 override=(4096 C) EPD(28 C)",
+  "highlight_drags": {
+    "attempts": 4,
+    "touch_to_complete_ms": {
+      "n": 0,
+      "samples": {}
+    },
+    "touch_to_dispatch_ms": {
+      "n": 0,
+      "samples": {}
+    }
+  },
+  "menu_taps": {
+    "attempts": 6,
+    "touch_to_complete_ms": {
+      "n": 0,
+      "samples": {}
+    },
+    "touch_to_dispatch_ms": {
+      "n": 0,
+      "samples": {}
+    }
+  },
+  "page_turns": {
+    "attempts": 12,
+    "freq_at_5ms_khz": [
+      396000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000
+    ],
+    "touch_to_complete_ms": {
+      "max": 2225.294,
+      "mean": 2225.294,
+      "min": 2225.294,
+      "n": 1,
+      "p50": 2225.294,
+      "p95": 2225.294,
+      "samples": [
+        2225.294
+      ],
+      "stddev": 0
+    },
+    "touch_to_dispatch_ms": {
+      "max": 761.294,
+      "mean": 761.294,
+      "min": 761.294,
+      "n": 1,
+      "p50": 761.294,
+      "p95": 761.294,
+      "samples": [
+        761.294
+      ],
+      "stddev": 0
+    }
+  },
+  "schema_version": 2,
+  "stage": "02d-safe-touchboost",
+  "workload_mode": "koreader_safe_touchboost",
+  "meta": {
+    "stage": "02d-safe-touchboost",
+    "mode": "screen",
+    "workload_mode": "koreader_safe_touchboost",
+    "harness_sha256": "10fd98f3ffdbd50d2be378738bad29fd927e0e041f0e693e35ea1ec4a6949a6d"
+  }
+}

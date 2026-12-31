@@ -1,0 +1,14 @@
+# Cached toolchain, kernel source, and build tree
+.cache/
+
+# Kbuild intermediate files (keep built kindle_input_boost.ko inspectable)
+*.o
+*.o.cmd
+*.mod.c
+*.mod.o
+.*.cmd
+.tmp_versions/
+modules.order
+Module.symvers
+Module.symvers.genksyms
+Module.symvers.merged

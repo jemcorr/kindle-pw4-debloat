@@ -1,0 +1,143 @@
+{
+  "epd_temp": "temp_index=9 override=(4096 C) EPD(28 C)",
+  "highlight_drags": {
+    "attempts": 4,
+    "touch_to_complete_ms": {
+      "max": 656.877,
+      "mean": 645.847,
+      "min": 636.328,
+      "n": 3,
+      "p50": 644.335,
+      "p95": 656.877,
+      "samples": [
+        656.877,
+        644.335,
+        636.328
+      ],
+      "stddev": 10.357
+    },
+    "touch_to_dispatch_ms": {
+      "max": 25.335,
+      "mean": 22.513,
+      "min": 18.877,
+      "n": 3,
+      "p50": 23.328,
+      "p95": 25.335,
+      "samples": [
+        18.877,
+        25.335,
+        23.328
+      ],
+      "stddev": 3.305
+    }
+  },
+  "menu_taps": {
+    "attempts": 6,
+    "touch_to_complete_ms": {
+      "max": 686.563,
+      "mean": 659.973,
+      "min": 530.334,
+      "n": 6,
+      "p50": 685.628,
+      "p95": 686.563,
+      "samples": [
+        530.334,
+        686.563,
+        685.335,
+        685.705,
+        686.271,
+        685.628
+      ],
+      "stddev": 63.511
+    },
+    "touch_to_dispatch_ms": {
+      "max": 60.334,
+      "mean": 12.473,
+      "min": 2.335,
+      "n": 6,
+      "p50": 2.705,
+      "p95": 60.334,
+      "samples": [
+        60.334,
+        3.563,
+        2.335,
+        2.705,
+        3.271,
+        2.628
+      ],
+      "stddev": 23.451
+    }
+  },
+  "page_turns": {
+    "attempts": 12,
+    "freq_at_5ms_khz": [
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000,
+      996000
+    ],
+    "touch_to_complete_ms": {
+      "max": 520.132,
+      "mean": 512.371,
+      "min": 498.366,
+      "n": 12,
+      "p50": 513.602,
+      "p95": 520.132,
+      "samples": [
+        518.595,
+        515.46,
+        498.366,
+        514.92,
+        513.602,
+        520.132,
+        513.041,
+        513.014,
+        498.92,
+        513.919,
+        511.715,
+        516.766
+      ],
+      "stddev": 6.853
+    },
+    "touch_to_dispatch_ms": {
+      "max": 24.132,
+      "mean": 20.954,
+      "min": 17.715,
+      "n": 12,
+      "p50": 20.919,
+      "p95": 24.132,
+      "samples": [
+        22.595,
+        20.46,
+        21.366,
+        20.92,
+        20.602,
+        24.132,
+        19.041,
+        19.014,
+        21.92,
+        20.919,
+        17.715,
+        22.766
+      ],
+      "stddev": 1.795
+    }
+  },
+  "schema_version": 2,
+  "stage": "01-phase1-ram-interactive",
+  "workload_mode": "koreader_phase1_interactive",
+  "meta": {
+    "stage": "01-phase1-ram-interactive",
+    "mode": "screen",
+    "workload_mode": "koreader_phase1_interactive",
+    "harness_sha256": "10fd98f3ffdbd50d2be378738bad29fd927e0e041f0e693e35ea1ec4a6949a6d"
+  }
+}
