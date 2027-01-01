@@ -19,7 +19,7 @@
 set -u
 
 CACHE_DIR="/mnt/us/koreader/cache"
-TMP_DIR="/tmp/koreader_cache"
+TMP_DIR="/var/tmp/koreader_cache"
 TMPFS_SIZE="24m"
 
 PROG="${0##*/}"
@@ -57,7 +57,7 @@ dir_size() {
 
 check_paths() {
   [ "$CACHE_DIR" = "/mnt/us/koreader/cache" ] || die "refusing unexpected cache path: $CACHE_DIR"
-  [ "$TMP_DIR" = "/tmp/koreader_cache" ] || die "refusing unexpected tmp path: $TMP_DIR"
+  [ "$TMP_DIR" = "/var/tmp/koreader_cache" ] || die "refusing unexpected tmp path: $TMP_DIR"
 }
 
 ensure_cache_dir() {

@@ -141,8 +141,9 @@ Inside KOReader, toggle everything live (including **Persist on boot** and **Ult
 | **EPDC `A2_full` / `A2_300`** | `150.4` / `121.9 ms` | `152.6` / `122.4 ms` | `148.3` / `121.4 ms` | **`124.7` / `97.9 ms`** | **Sub-100 ms / 8–10 FPS** |
 | **EPDC overlap (2× `GL16_300`)** | `910.0 ms` | `911.2 ms` | `909.5 ms` | **`486.2 ms`** | **`-423.8 ms` (1.87× faster)** |
 | **REAGL PxP pre-process tax** | `18.4 ms` | `18.7 ms` | `18.3 ms` | **`0.0 ms`** (zeroed ACD) | **Eliminated (zero `.ko`)** |
-| **Touch → Ink: Page turn (`p50`)** | `514.6 ms` | `512.6 ms` | — | **`220.7 ms`** (`fast_wfm.wrf`) | **2.33× faster end-to-end** |
-| **Touch → Ink: Menu tap (`p50`)** | `685.4 ms` | `685.2 ms` | — | **`474.7 ms`** (`fast_wfm.wrf`) | **`-210.7 ms` (-31%)** |
+| **Touch → Ink: Page turn (`p50`)** | `514.6 ms` | `512.6 ms` | — | **`210.5 ms`** (`dispatch 40.5 ms`, `n=12`) | **2.44× faster end-to-end** |
+| **Touch → Ink: Menu tap (`p50`)** | `685.4 ms` | `685.2 ms` | — | **`199.7 ms`** (`dispatch 37.7 ms`, `n=6`) | **`-485.7 ms` (3.43× faster)** |
+| **Touch → Ink: Highlight drag (`p50`)** | — | — | — | **`206.5 ms`** (`dispatch 25.5 ms`, `n=3`) | **Sub-210 ms** |
 
 ### 2. Unplugged Idle Power & the `fsl,low-power-run` `396 MHz` Rule (`38%` SoC, `3.79V`, `frontlight=95`)
 
