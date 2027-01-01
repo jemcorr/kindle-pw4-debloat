@@ -141,9 +141,9 @@ Inside KOReader, toggle everything live (including **Persist on boot** and **Ult
 | **EPDC `A2_full` / `A2_300`** | `150.4` / `121.9 ms` | `152.6` / `122.4 ms` | `148.3` / `121.4 ms` | **`124.7` / `97.9 ms`** | **Sub-100 ms / 8–10 FPS** |
 | **EPDC overlap (2× `GL16_300`)** | `910.0 ms` | `911.2 ms` | `909.5 ms` | **`486.2 ms`** | **`-423.8 ms` (1.87× faster)** |
 | **REAGL PxP pre-process tax** | `18.4 ms` | `18.7 ms` | `18.3 ms` | **`0.0 ms`** (zeroed ACD) | **Eliminated (zero `.ko`)** |
-| **Touch → Ink: Page turn (`p50`)** | `514.6 ms` | `512.6 ms` | — | **`210.5 ms`** (`dispatch 40.5 ms`, `n=12`) | **2.44× faster end-to-end** |
-| **Touch → Ink: Menu tap (`p50`)** | `685.4 ms` | `685.2 ms` | — | **`199.7 ms`** (`dispatch 37.7 ms`, `n=6`) | **`-485.7 ms` (3.43× faster)** |
-| **Touch → Ink: Highlight drag (`p50`)** | — | — | — | **`206.5 ms`** (`dispatch 25.5 ms`, `n=3`) | **Sub-210 ms** |
+| **Touch → Ink: Page turn (`p50`)** | `514.6 ms` | `512.6 ms` | — | **`203.0 ms`** (`dispatch 24.7 ms`, `p95 241.7 ms`, `n=12`) | **2.54× faster end-to-end** |
+| **Touch → Ink: Menu tap (`p50`)** | `685.4 ms` | `685.2 ms` | — | **`200.0 ms`** (`dispatch 38.0 ms`, `p95 237.8 ms`, `n=6`) | **`-485.4 ms` (3.43× faster)** |
+| **Touch → Ink: Highlight drag (`p50`)** | — | — | — | **`208.0 ms`** (`dispatch 28.5 ms`, `p95 210.5 ms`, `n=3`) | **Sub-210 ms** |
 
 ### 2. Unplugged Idle Power & the `fsl,low-power-run` `396 MHz` Rule (`38%` SoC, `3.79V`, `frontlight=95`)
 
@@ -163,11 +163,11 @@ Inside KOReader, toggle everything live (including **Persist on boot** and **Ult
 ## Repository Layout
 
 ### Track A — Safe / Reversible (Zero rootfs writes, zero `.ko`s, 100% `/mnt/us`)
-- [scripts/hw-tune.sh](./scripts/hw-tune.sh) — master state-machine controller (`active|idle|suspend|revert|status|is-active`): `noop`/`rotational=0`/`read_ahead_kb=128` eMMC, VM/zram tunables, `touch_boost.lua` or Ring-0 `kindle_input_boost.ko`, RAM waveform load/revert, EPDC `pwrdown_delay`, leaf daemon stop.
+- [scripts/hw-tune.sh](./scripts/hw-tune.sh) — master state-machine controller (`active|idle|suspend|revert|status|is-active`): `noop`/`rotational=0`/`read_ahead_kb=128` eMMC & `loop0`, VM/zram/`fault_around_bytes`/`laptop_mode`, Broadcom `wl` Wi-Fi power-save (`pm2_sleep_ret 50`, `roam_off 1`), `touch_boost.lua` or Ring-0 `kindle_input_boost.ko`, RAM waveform load/revert, EPDC `pwrdown_delay`, leaf daemon stop.
 - [scripts/touch_boost.lua](./scripts/touch_boost.lua) — zero-idle blocking `/dev/input/event2` listener pulsing Lab126's built-in `ondemand/override`.
 - [scripts/patches/2-pw4-fast-refresh.lua](./scripts/patches/2-pw4-fast-refresh.lua) — KOReader patch adding **Settings → Device → PW4 Speed Mode** (master enable/disable toggle, Persist on boot, Ultra/Fast waveform selector, Balanced / Fast Text `DU` / Turbo `A2` refresh modes for both reading and non-dithered UI with 16-update periodic clean refresh, and auto-reverting `34°C` bin 11 toggle).
-- [scripts/patches/2-pw4-snappy-ui.lua](./scripts/patches/2-pw4-snappy-ui.lua) — KOReader UI responsiveness patch: region-bound popout closes (`TouchMenu`/`Menu`/`ReaderHighlight`), fast regional `DU` highlight dragging with clean `ui` release, `Input:inhibitInputUntil` rapid-tap lockout capping, 20 s `KindlePowerD` LIPC battery cache, and `mtime`-memoized `FileChooser` folder counts.
-- [scripts/apply_koreader_ui_tune.sh](./scripts/apply_koreader_ui_tune.sh) — reversible `apply|revert|status` script updating `settings.reader.lua` (`flash_ui=false`, `avoid_flashing_ui=true`, `anti_alias_ui=false`, `cre_header_auto_refresh=0`, `ges_hold_interval_ms=320`, unused PW4 plugins disabled) and `defaults.custom.lua`.
+- [scripts/patches/2-pw4-snappy-ui.lua](./scripts/patches/2-pw4-snappy-ui.lua) — KOReader UI responsiveness patch: touch-down EPDC HV/VCOM pre-warm (`EPDC_FLAG_TEST_COLLISION`), debounced idle LuaJIT GC steps, region-bound popout closes (`TouchMenu`/`Menu`/`ReaderHighlight`), fast regional `DU` highlight dragging with clean `ui` release, `Input:inhibitInputUntil` rapid-tap lockout capping, 20 s `KindlePowerD` LIPC battery cache, and `mtime`-memoized `FileChooser` folder counts.
+- [scripts/apply_koreader_ui_tune.sh](./scripts/apply_koreader_ui_tune.sh) — reversible `apply|revert|status` script updating `settings.reader.lua` (`flash_ui=false`, `avoid_flashing_ui=true`, `anti_alias_ui=false`, `cre_header_auto_refresh=0`, `ges_hold_interval_ms=320`, unused PW4 plugins disabled, passwordless `:2222` SSH closed) and `defaults.custom.lua`.
 - [scripts/koreader_tmpfs_cache.sh](./scripts/koreader_tmpfs_cache.sh) — binds `/mnt/us/koreader/cache` onto `tmpfs` (bypasses FUSE overhead; `.sdr` and `statistics.sqlite3` stay safely on flash).
 - [scripts/set_epdc_pwrdown.lua](./scripts/set_epdc_pwrdown.lua) — userspace `MXCFB_SET_PWRDOWN_DELAY` helper.
 - [scripts/sync_books.sh](./scripts/sync_books.sh) — wireless `tar`-over-SSH book push & KOReader stats/SDR backup (no micro-USB needed).

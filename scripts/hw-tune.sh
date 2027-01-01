@@ -70,12 +70,24 @@ apply_active() {
   echo 128  > /sys/block/mmcblk1/queue/read_ahead_kb 2>/dev/null || true
   echo 0    > /sys/block/mmcblk1/queue/add_random 2>/dev/null || true
   echo 0    > /sys/block/mmcblk1/queue/iostats 2>/dev/null || true
+  echo 0    > /sys/block/loop0/queue/rotational 2>/dev/null || true
+  echo 0    > /sys/block/loop0/queue/iostats 2>/dev/null || true
   echo 128  > /sys/block/loop0/queue/read_ahead_kb 2>/dev/null || true
 
-  # 6. VM / ZRAM tunables
-  echo 0  > /proc/sys/vm/page-cluster 2>/dev/null || true
-  echo 50 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
-  echo 20 > /proc/sys/vm/swappiness 2>/dev/null || true
+  # 6. VM / ZRAM / page-fault tunables
+  echo 0     > /proc/sys/vm/page-cluster 2>/dev/null || true
+  echo 50    > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
+  echo 20    > /proc/sys/vm/swappiness 2>/dev/null || true
+  echo 5     > /proc/sys/vm/laptop_mode 2>/dev/null || true
+  echo 3000  > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || true
+  [ -w /sys/kernel/debug/fault_around_bytes ] && echo 65536 > /sys/kernel/debug/fault_around_bytes 2>/dev/null || true
+
+  # 6b. Broadcom BCM4343W Wi-Fi power-save tuning (keeps SSH responsive while cutting roam/ret wakeups)
+  WL_BIN="$(command -v wl 2>/dev/null || echo /usr/bin/wl)"
+  if [ -x "$WL_BIN" ]; then
+    "$WL_BIN" pm2_sleep_ret 50 >/dev/null 2>&1 || true
+    "$WL_BIN" roam_off 1 >/dev/null 2>&1 || true
+  fi
 
   # 7. Prioritize reader process
   for pid in $(pidof luajit 2>/dev/null); do
@@ -143,9 +155,20 @@ apply_revert() {
   echo 4   > /sys/block/mmcblk1/queue/read_ahead_kb 2>/dev/null || true
   echo 1   > /sys/block/mmcblk1/queue/add_random 2>/dev/null || true
   echo 1   > /sys/block/mmcblk1/queue/iostats 2>/dev/null || true
+  echo 1   > /sys/block/loop0/queue/rotational 2>/dev/null || true
+  echo 1   > /sys/block/loop0/queue/iostats 2>/dev/null || true
   echo 3   > /proc/sys/vm/page-cluster 2>/dev/null || true
   echo 100 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
   echo 60  > /proc/sys/vm/swappiness 2>/dev/null || true
+  echo 0   > /proc/sys/vm/laptop_mode 2>/dev/null || true
+  echo 500 > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || true
+  WL_BIN="$(command -v wl 2>/dev/null || echo /usr/bin/wl)"
+  if [ -x "$WL_BIN" ]; then
+    "$WL_BIN" pm2_sleep_ret 200 >/dev/null 2>&1 || true
+    "$WL_BIN" bcn_li_dtim 0 >/dev/null 2>&1 || true
+    "$WL_BIN" roam_off 0 >/dev/null 2>&1 || true
+    "$WL_BIN" ndoe 0 >/dev/null 2>&1 || true
+  fi
   echo 4096 > "$EPDC_DIR/temperature_override" 2>/dev/null || true
   rm -f "$STATE_FLAG"
 }

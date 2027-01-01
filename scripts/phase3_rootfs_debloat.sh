@@ -87,6 +87,7 @@ apply_debloat() {
 0.0.0.0 firs-ta-g7g.amazon.com
 0.0.0.0 todo-ta-g7g.amazon.com
 0.0.0.0 det-ta-g7g.amazon.com
+0.0.0.0 device-messaging-na.amazon.com
 0.0.0.0 softwareupdates.amazon.com
 0.0.0.0 kindlesoftwareupdates.amazon.com
 EOF

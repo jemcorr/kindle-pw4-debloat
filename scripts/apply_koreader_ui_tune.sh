@@ -64,6 +64,11 @@ t["ges_hold_interval_ms"] = 320
 t["auto_restore_wifi"] = false
 t["pw4_snappy_ui"] = true
 
+-- Close passwordless KOReader :2222 Dropbear (-n) in favor of key-only auth / :2223 recovery SSH
+t["SSH_autostart"] = false
+t["SSH_allow_no_password"] = false
+t["SSH_key_only_auth"] = true
+
 -- Disable unused plugins on PW4 (preserves SSH, statistics, coverbrowser, calibre, opds, gestures, kosync, etc.)
 if type(t["plugins_disabled"]) ~= "table" then
   t["plugins_disabled"] = {}

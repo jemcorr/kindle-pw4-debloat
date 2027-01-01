@@ -4,6 +4,7 @@ PW4 Snappy UI Patch (KOReader v2026.03 user patch, Kindle PaperWhite 4 / Rex)
 Install to: /mnt/us/koreader/patches/2-pw4-snappy-ui.lua
 
 Disable without deleting by setting `pw4_snappy_ui = false` in settings.reader.lua.
+Disable EPDC touch-down pre-warm alone with `pw4_epdc_prewarm = false`.
 
 Optimizations (strictly gated on Device.model == "KindlePaperWhite4"):
   1. Region-bound popout closes:
@@ -28,6 +29,16 @@ Optimizations (strictly gated on Device.model == "KindlePaperWhite4"):
   5. Memoize FileChooser:getMenuItemMandatory folder counts by path:mtime
      (bounded 512-entry FIFO cache) so browsing /mnt/us over FUSE does not
      re-walk every subfolder on every tap.
+  6. Touch-down EPDC pre-warm (EPDC_FLAG_TEST_COLLISION):
+     - Hooks GestureDetector:feedEvent on contact-down (id >= 0 on a new/lifted
+       slot), strictly rate-limited to >= 1.5 s after last refresh and last
+       pre-warm, submitting an 8x8 dry-run MXCFB_SEND_UPDATE_REX ioctl via a
+       dedicated struct mxcfb_update_data_rex (update_marker = 0) so EPDC
+       powerup runs asynchronously during the tap before finger lift.
+  7. Idle LuaJIT GC step:
+     - Raises collectgarbage("setpause", 250) once on load and schedules a
+       debounced 1.5 s post-refresh idle collectgarbage("step", 20) while
+       reading (never during rapid tapping or active contact).
 --]]--
 
 local function load_module(name)
@@ -59,6 +70,23 @@ local function log_info(...)
 end
 
 local Geom = load_module("ui/geometry")
+local time_mod = load_module("ui/time")
+
+local function read_time_s()
+    return time_mod.to_s(time_mod.now())
+end
+
+local function get_now_s()
+    if type(time_mod) == "table"
+        and type(time_mod.now) == "function"
+        and type(time_mod.to_s) == "function" then
+        local ok, sec = pcall(read_time_s)
+        if ok and type(sec) == "number" then
+            return sec
+        end
+    end
+    return os.time()
+end
 
 local function is_valid_rect(r)
     return type(r) == "table"
@@ -387,19 +415,6 @@ end)
 
 pcall(function()
     local POWERD_CACHE_TTL_S = 20
-    local time_mod = load_module("ui/time")
-
-    local function get_now_s()
-        if type(time_mod) == "table"
-            and type(time_mod.now) == "function"
-            and type(time_mod.to_s) == "function" then
-            local ok, sec = pcall(function() return time_mod.to_s(time_mod.now()) end)
-            if ok and type(sec) == "number" then
-                return sec
-            end
-        end
-        return os.time()
-    end
 
     local powerd_cache = {
         capacity = { ts = nil, val = nil },
@@ -579,6 +594,310 @@ pcall(function()
         return orig_get_mandatory(self, item, collate, ...)
     end
     FileChooser._pw4_snappy_dir_cache_patched = true
+end)
+
+-- =========================================================================
+-- 6. Touch-down EPDC pre-warm (EPDC_FLAG_TEST_COLLISION)
+-- =========================================================================
+
+pcall(function()
+    local PREWARM_MIN_INTERVAL_S = 1.5
+
+    local function is_prewarm_enabled()
+        if not G_reader_settings then
+            return true
+        end
+        if type(G_reader_settings.nilOrTrue) == "function" then
+            local ok, val = pcall(G_reader_settings.nilOrTrue, G_reader_settings, "pw4_epdc_prewarm")
+            if ok then return val == true end
+            return false
+        end
+        if type(G_reader_settings.isFalse) == "function" then
+            local ok, val = pcall(G_reader_settings.isFalse, G_reader_settings, "pw4_epdc_prewarm")
+            if ok then return not val end
+            return false
+        end
+        return true
+    end
+
+    if not is_prewarm_enabled() then
+        return
+    end
+
+    local Screen = Device.screen
+    if type(Screen) ~= "table" then
+        return
+    end
+    -- On KOReader v2026.03 PW4, Device.screen IS the framebuffer_mxcfb instance
+    -- (Screen.fd / Screen.update_data); also support a nested Screen.fb table.
+    local fb = type(Screen.fb) == "table" and Screen.fb or Screen
+    if type(fb.fd) ~= "number" or fb.fd < 0 then
+        return
+    end
+
+    local ffi = load_module("ffi")
+    if type(ffi) ~= "table" or ffi.C == nil then
+        return
+    end
+    local C = ffi.C
+    load_module("ffi/posix_h")
+    load_module("ffi/mxcfb_kindle_h")
+
+    local function get_c_const(name, fallback)
+        local ok, val = pcall(function() return C[name] end)
+        if ok and (type(val) == "number" or type(val) == "cdata") then
+            return val
+        end
+        return fallback
+    end
+
+    local ioctl_cmd = get_c_const("MXCFB_SEND_UPDATE_REX", nil)
+    if ioctl_cmd == nil then
+        return
+    end
+
+    local ok_ioctl, ioctl_sym = pcall(function() return C.ioctl end)
+    if not ok_ioctl or ioctl_sym == nil then
+        return
+    end
+
+    local flag_test_collision = get_c_const("EPDC_FLAG_TEST_COLLISION", 0x200)
+    local update_mode_partial = get_c_const("UPDATE_MODE_PARTIAL", 0)
+    local waveform_du = get_c_const("WAVEFORM_MODE_DU", 1)
+    local waveform_gc16 = get_c_const("WAVEFORM_MODE_GC16", 2)
+    local temp_ambient = get_c_const("TEMP_USE_AMBIENT", 0x1000)
+    local dither_passthrough = get_c_const("EPDC_FLAG_USE_DITHERING_PASSTHROUGH", 0)
+
+    -- Dedicated FFI struct allocated once; never touches fb.update_data or fb.marker.
+    local ok_struct, prewarm_update_data = pcall(ffi.new, "struct mxcfb_update_data_rex")
+    if not ok_struct or prewarm_update_data == nil then
+        return
+    end
+    prewarm_update_data.update_region.top = 0
+    prewarm_update_data.update_region.left = 0
+    prewarm_update_data.update_region.width = 8
+    prewarm_update_data.update_region.height = 8
+    prewarm_update_data.waveform_mode = waveform_du
+    prewarm_update_data.update_mode = update_mode_partial
+    prewarm_update_data.update_marker = 0
+    prewarm_update_data.temp = temp_ambient
+    prewarm_update_data.flags = flag_test_collision
+    pcall(function()
+        prewarm_update_data.dither_mode = dither_passthrough
+        prewarm_update_data.quant_bit = 0
+        prewarm_update_data.hist_bw_waveform_mode = waveform_du
+        prewarm_update_data.hist_gray_waveform_mode = waveform_gc16
+    end)
+
+    local prewarm_disabled = false
+    local last_refresh_ts = nil
+    local last_prewarm_ts = nil
+
+    local function mark_refresh_now()
+        last_refresh_ts = get_now_s()
+    end
+
+    local function wrap_mech_refresh(target)
+        if type(target) ~= "table"
+            or type(target.mech_refresh) ~= "function"
+            or rawget(target, "_pw4_snappy_prewarm_refresh_patched") then
+            return
+        end
+        local orig_mech_refresh = target.mech_refresh
+        target.mech_refresh = function(self, ...)
+            local ok, r1, r2, r3 = pcall(orig_mech_refresh, self, ...)
+            pcall(mark_refresh_now)
+            if not ok then error(r1, 0) end
+            return r1, r2, r3
+        end
+        target._pw4_snappy_prewarm_refresh_patched = true
+    end
+
+    local function invoke_prewarm_ioctl()
+        local fd = fb.fd
+        if type(fd) ~= "number" or fd < 0 then
+            return -1
+        end
+        return C.ioctl(fd, ioctl_cmd, prewarm_update_data)
+    end
+
+    local function maybe_prewarm_epdc()
+        if prewarm_disabled then return end
+        local now = get_now_s()
+        if last_refresh_ts ~= nil then
+            if now < last_refresh_ts then
+                last_refresh_ts = now
+                return
+            end
+            if (now - last_refresh_ts) < PREWARM_MIN_INTERVAL_S then
+                return
+            end
+        end
+        if last_prewarm_ts ~= nil then
+            if now < last_prewarm_ts then
+                last_prewarm_ts = now
+                return
+            end
+            if (now - last_prewarm_ts) < PREWARM_MIN_INTERVAL_S then
+                return
+            end
+        end
+        if not is_prewarm_enabled() then
+            return
+        end
+        last_prewarm_ts = now
+        local ok, ret = pcall(invoke_prewarm_ioctl)
+        if not ok or type(ret) ~= "number" or ret < 0 then
+            prewarm_disabled = true
+            log_info("PW4 EPDC pre-warm disabled after failure:", tostring(ret))
+        end
+    end
+
+    local function has_contact_down(gd, tevs)
+        if type(tevs) ~= "table" then return false end
+        local active = type(gd) == "table" and type(gd.active_contacts) == "table"
+            and gd.active_contacts or nil
+        for i = 1, #tevs do
+            local tev = tevs[i]
+            if type(tev) == "table" and type(tev.id) == "number" and tev.id >= 0 then
+                local contact = active and tev.slot ~= nil and active[tev.slot] or nil
+                if not contact or contact.down == false then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function wrap_feed_event(target, use_raw)
+        if type(target) ~= "table" then
+            return false
+        end
+        if rawget(target, "_pw4_snappy_prewarm_patched") then
+            return true
+        end
+        local orig_feed_event = use_raw and rawget(target, "feedEvent") or target.feedEvent
+        if type(orig_feed_event) ~= "function" then
+            return false
+        end
+        target.feedEvent = function(self, tevs, ...)
+            if not prewarm_disabled and has_contact_down(self, tevs) then
+                pcall(maybe_prewarm_epdc)
+            end
+            return orig_feed_event(self, tevs, ...)
+        end
+        target._pw4_snappy_prewarm_patched = true
+        return true
+    end
+
+    local GestureDetector = load_module("device/gesturedetector")
+    local gd_patched = wrap_feed_event(GestureDetector, true)
+    if type(Device.input) == "table" and type(Device.input.gesture_detector) == "table" then
+        local gd = Device.input.gesture_detector
+        if type(rawget(gd, "feedEvent")) == "function" or not gd_patched then
+            if wrap_feed_event(gd, false) then
+                gd_patched = true
+            end
+        end
+    end
+
+    if gd_patched then
+        wrap_mech_refresh(Screen)
+        if fb ~= Screen then
+            wrap_mech_refresh(fb)
+        end
+    end
+end)
+
+-- =========================================================================
+-- 7. Idle LuaJIT GC step (cuts p95/p99 page-turn jitter)
+-- =========================================================================
+
+pcall(function()
+    local IDLE_GC_PAUSE = 250
+    local IDLE_GC_DELAY_S = 1.5
+    local IDLE_GC_STEP_KB = 20
+
+    if not Device._pw4_snappy_gc_pause_set then
+        pcall(collectgarbage, "setpause", IDLE_GC_PAUSE)
+        Device._pw4_snappy_gc_pause_set = true
+    end
+
+    local function has_active_touch()
+        local input = Device.input
+        local gd = type(input) == "table" and input.gesture_detector or nil
+        return type(gd) == "table" and type(gd.contact_count) == "number" and gd.contact_count > 0
+    end
+
+    local idle_gc_cb
+    local function schedule_idle_gc()
+        local UIManager = load_module("ui/uimanager")
+        if type(UIManager) ~= "table"
+            or type(UIManager.scheduleIn) ~= "function" then
+            return
+        end
+        if type(UIManager.unschedule) == "function" then
+            pcall(UIManager.unschedule, UIManager, idle_gc_cb)
+        end
+        pcall(UIManager.scheduleIn, UIManager, IDLE_GC_DELAY_S, idle_gc_cb)
+    end
+
+    idle_gc_cb = function()
+        if Device.screen_saver_mode then
+            return
+        end
+        if has_active_touch() then
+            schedule_idle_gc()
+            return
+        end
+        pcall(collectgarbage, "step", IDLE_GC_STEP_KB)
+    end
+
+    local function wrap_gc_mech_refresh(target)
+        if type(target) ~= "table" or type(target.mech_refresh) ~= "function" then
+            return false
+        end
+        if rawget(target, "_pw4_snappy_idle_gc_patched") then
+            return true
+        end
+        local orig_mech_refresh = target.mech_refresh
+        target.mech_refresh = function(self, ...)
+            local ok, r1, r2, r3 = pcall(orig_mech_refresh, self, ...)
+            if ok then
+                pcall(schedule_idle_gc)
+                return r1, r2, r3
+            end
+            error(r1, 0)
+        end
+        target._pw4_snappy_idle_gc_patched = true
+        return true
+    end
+
+    local Screen = Device.screen
+    local hooked = wrap_gc_mech_refresh(Screen)
+    if not hooked and type(Screen) == "table" and type(Screen.fb) == "table" then
+        hooked = wrap_gc_mech_refresh(Screen.fb)
+    end
+
+    if not hooked then
+        local UIManager = load_module("ui/uimanager")
+        if type(UIManager) == "table"
+            and type(UIManager._refresh) == "function"
+            and not UIManager._pw4_snappy_idle_gc_patched then
+            local orig_refresh = UIManager._refresh
+            UIManager._refresh = function(self, mode, ...)
+                local ok, r1, r2, r3 = pcall(orig_refresh, self, mode, ...)
+                if ok then
+                    if mode ~= nil then
+                        pcall(schedule_idle_gc)
+                    end
+                    return r1, r2, r3
+                end
+                error(r1, 0)
+            end
+            UIManager._pw4_snappy_idle_gc_patched = true
+        end
+    end
 end)
 
 log_info("PW4 snappy UI patch loaded")
