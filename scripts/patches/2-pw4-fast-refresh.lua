@@ -253,6 +253,7 @@ local HW_TUNE_SH = "/mnt/us/extensions/hw-tune/hw-tune.sh"
 local PERF_ACTIVE_FLAG = "/tmp/pw4_perf_active"
 local PERSIST_BOOT_FLAG = "/mnt/us/extensions/hw-tune/PERSIST_ON_BOOT"
 local AUTO_LAUNCH_FLAG = "/mnt/us/extensions/hw-tune/AUTO_LAUNCH_KOREADER"
+local DIRECT_BOOT_FLAG = "/mnt/us/extensions/hw-tune/DIRECT_BOOT_KOREADER"
 local WFM_PROFILE_FILE = "/mnt/us/extensions/hw-tune/WFM_PROFILE"
 
 local function file_exists(path)
@@ -281,6 +282,10 @@ end
 
 local function is_auto_launch_koreader()
     return file_exists(AUTO_LAUNCH_FLAG)
+end
+
+local function is_direct_boot_koreader()
+    return file_exists(DIRECT_BOOT_FLAG)
 end
 
 local function get_wfm_profile()
@@ -328,6 +333,16 @@ local function toggle_auto_launch_koreader(enable)
             write_sysfs(AUTO_LAUNCH_FLAG, "1")
         else
             os.remove(AUTO_LAUNCH_FLAG)
+        end
+    end)
+end
+
+local function toggle_direct_boot_koreader(enable)
+    pcall(function()
+        if enable then
+            write_sysfs(DIRECT_BOOT_FLAG, "1")
+        else
+            os.remove(DIRECT_BOOT_FLAG)
         end
     end)
 end
@@ -382,10 +397,21 @@ local function make_speed_menu_item()
                 keep_menu_open = true,
                 check_callback_updates_menu = true,
                 checked_func = is_auto_launch_koreader,
-                help_text = _("Automatically launches KOReader after boot finishes (via /mnt/us/extensions/hw-tune/AUTO_LAUNCH_KOREADER). Exiting KOReader still returns to Kindle Home."),
-                separator = true,
+                help_text = _("Automatically launches KOReader after stock boot finishes. Exiting KOReader still returns to Kindle Home."),
                 callback = function(touchmenu_instance)
                     toggle_auto_launch_koreader(not is_auto_launch_koreader())
+                    update_menu(touchmenu_instance)
+                end,
+            },
+            {
+                text = _("  Direct-boot KOReader (25s, skip Java UI)"),
+                keep_menu_open = true,
+                check_callback_updates_menu = true,
+                checked_func = is_direct_boot_koreader,
+                help_text = _("Bypasses Amazon's 45s Java UI on boot and launches KOReader directly (~25s cold boot). Exiting KOReader still loads Kindle Home. Drop /mnt/us/DISABLE_DIRECT_BOOT over USB to bypass."),
+                separator = true,
+                callback = function(touchmenu_instance)
+                    toggle_direct_boot_koreader(not is_direct_boot_koreader())
                     update_menu(touchmenu_instance)
                 end,
             },

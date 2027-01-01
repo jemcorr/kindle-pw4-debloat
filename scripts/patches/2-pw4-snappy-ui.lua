@@ -1,5 +1,5 @@
 --[[--
-PW4 Snappy UI Patch (KOReader v2026.03 user patch, Kindle PaperWhite 4 / Rex)
+PW4 Snappy UI Patch (KOReader v2026.03 / v2026.07.2 user patch, Kindle PaperWhite 4 / Rex)
 
 Install to: /mnt/us/koreader/patches/2-pw4-snappy-ui.lua
 
@@ -39,6 +39,23 @@ Optimizations (strictly gated on Device.model == "KindlePaperWhite4"):
      - Raises collectgarbage("setpause", 250) once on load and schedules a
        debounced 1.5 s post-refresh idle collectgarbage("step", 20) while
        reading (never during rapid tapping or active contact).
+  8. Single-redraw instant wake (Kindle:outofScreenSaver):
+     - When cvm is stopped (--framework_stop), skips the redundant nextTick
+       full-screen flash in Kindle:outofScreenSaver.
+  9. Faster Book <-> FileManager transitions (ReaderUI):
+     - ReaderUI:showReaderCoroutine -> skips the synchronous "Opening file..."
+       InfoMessage + UIManager:forceRePaint() before nextTick(doShowReader)
+       while keeping all loading/password error dialogs intact.
+     - ReaderUI:onHome -> suppresses the redundant "full" GC16 close refresh
+       from onClose() right before FileManager:showFiles() paints.
+ 10. Faster single-flash sleep (Screensaver:show):
+     - For image screensavers (custom wallpapers / covers), skips the redundant
+       pre-flash Screen:refreshFull() so UIManager:show(screensaver_widget, "full")
+       renders the dithered wallpaper in one clean GC16 flash.
+ 11. Snappier Wi-Fi off toggle (NetworkMgr:turnOffWifi):
+     - Replaces the blind 2 s UIManager:scheduleIn delay after kindleEnableWifi(0)
+       with a non-blocking 0.15 s sysfs isWifiOn() poll capped at the original
+       2 s ceiling.
 --]]--
 
 local function load_module(name)
@@ -92,6 +109,14 @@ local function is_valid_rect(r)
     return type(r) == "table"
         and type(r.w) == "number" and r.w > 0
         and type(r.h) == "number" and r.h > 0
+end
+
+local function restore_field(tbl, key, had_own, orig_val)
+    if had_own then
+        tbl[key] = orig_val
+    else
+        tbl[key] = nil
+    end
 end
 
 local function get_dialog_rect(widget)
@@ -943,6 +968,309 @@ pcall(function()
         return r1, r2, r3
     end
     Device._pw4_snappy_wake_patched = true
+end)
+
+-- =========================================================================
+-- 9. Faster Book <-> FileManager transitions (ReaderUI)
+-- =========================================================================
+-- Verified against KOReader v2026.07.2 frontend/apps/reader/readerui.lua:
+--   - showReaderCoroutine (lines 711-737) shows a synchronous timeout=0.0
+--     "Opening file..." InfoMessage (lines 712-716) and calls
+--     UIManager:forceRePaint() (line 718) before scheduling doShowReader in
+--     UIManager:nextTick (line 719), burning an extra EPDC refresh.
+--     Restoring UIManager methods before nextTick preserves all error dialogs
+--     (lines 731, 751, 914) and password prompts (line 760).
+--   - onHome (lines 929-934) calls self:onClose() with full_refresh=nil, which
+--     invokes UIManager:close(self.dialog, "full") (line 887) right before
+--     self:showFileManager(file) paints the file browser.
+pcall(function()
+    local ReaderUI = load_module("apps/reader/readerui")
+    if type(ReaderUI) ~= "table" then return end
+
+    if type(ReaderUI.showReaderCoroutine) == "function"
+        and not ReaderUI._pw4_snappy_show_reader_patched then
+        local orig_show_reader_co = ReaderUI.showReaderCoroutine
+        ReaderUI.showReaderCoroutine = function(self, file, provider, seamless, ...)
+            local UIManager = load_module("ui/uimanager")
+            if type(UIManager) ~= "table"
+                or type(UIManager.show) ~= "function"
+                or type(UIManager.forceRePaint) ~= "function" then
+                return orig_show_reader_co(self, file, provider, seamless, ...)
+            end
+
+            local had_show = rawget(UIManager, "show") ~= nil
+            local orig_show = UIManager.show
+            local had_repaint = rawget(UIManager, "forceRePaint") ~= nil
+            local orig_repaint = UIManager.forceRePaint
+            local had_next_tick = rawget(UIManager, "nextTick") ~= nil
+            local orig_next_tick = UIManager.nextTick
+            local restored = false
+            local function restore_uimgr()
+                if restored then return end
+                restored = true
+                restore_field(UIManager, "show", had_show, orig_show)
+                restore_field(UIManager, "forceRePaint", had_repaint, orig_repaint)
+                if type(orig_next_tick) == "function" then
+                    restore_field(UIManager, "nextTick", had_next_tick, orig_next_tick)
+                end
+            end
+
+            local skipped_info = false
+            local skipped_repaint = false
+            UIManager.show = function(uimgr, widget, ...)
+                if uimgr == UIManager and not skipped_info
+                    and type(widget) == "table" and widget.timeout == 0 then
+                    skipped_info = true
+                    return
+                end
+                return orig_show(uimgr, widget, ...)
+            end
+            UIManager.forceRePaint = function(uimgr, ...)
+                if uimgr == UIManager and not skipped_repaint then
+                    skipped_repaint = true
+                    return
+                end
+                return orig_repaint(uimgr, ...)
+            end
+            if type(orig_next_tick) == "function" then
+                UIManager.nextTick = function(uimgr, ...)
+                    restore_uimgr()
+                    return orig_next_tick(uimgr, ...)
+                end
+            end
+
+            local ok, r1, r2 = pcall(orig_show_reader_co, self, file, provider, seamless, ...)
+            restore_uimgr()
+            if not ok then error(r1) end
+            return r1, r2
+        end
+        ReaderUI._pw4_snappy_show_reader_patched = true
+    end
+
+    if type(ReaderUI.onHome) == "function"
+        and not ReaderUI._pw4_snappy_on_home_patched then
+        local orig_on_home = ReaderUI.onHome
+        ReaderUI.onHome = function(self, ...)
+            local UIManager = load_module("ui/uimanager")
+            if type(UIManager) ~= "table" or type(UIManager.close) ~= "function" then
+                return orig_on_home(self, ...)
+            end
+
+            local target_dialog = self.dialog or self
+            local had_close = rawget(UIManager, "close") ~= nil
+            local orig_close = UIManager.close
+            local had_on_close = rawget(self, "onClose") ~= nil
+            local orig_self_on_close = self.onClose
+            local on_close_restored = false
+            local uimgr_close_restored = false
+
+            local function restore_self_on_close()
+                if not on_close_restored then
+                    on_close_restored = true
+                    restore_field(self, "onClose", had_on_close, orig_self_on_close)
+                end
+            end
+            local function restore_uimgr_close()
+                if not uimgr_close_restored then
+                    uimgr_close_restored = true
+                    restore_field(UIManager, "close", had_close, orig_close)
+                end
+            end
+
+            if type(orig_self_on_close) == "function" then
+                self.onClose = function(s, full_refresh, ...)
+                    if s == self and full_refresh == nil then
+                        full_refresh = false
+                    end
+                    restore_self_on_close()
+                    return orig_self_on_close(s, full_refresh, ...)
+                end
+            end
+            UIManager.close = function(uimgr, widget, refreshtype, ...)
+                if uimgr == UIManager and widget == target_dialog then
+                    restore_uimgr_close()
+                    if refreshtype == "full" then
+                        return orig_close(uimgr, widget, false, ...)
+                    end
+                end
+                return orig_close(uimgr, widget, refreshtype, ...)
+            end
+
+            local ok, r1, r2 = pcall(orig_on_home, self, ...)
+            restore_self_on_close()
+            restore_uimgr_close()
+            if not ok then error(r1) end
+            return r1, r2
+        end
+        ReaderUI._pw4_snappy_on_home_patched = true
+    end
+end)
+
+-- =========================================================================
+-- 10. Faster single-flash Sleep (Screensaver:show)
+-- =========================================================================
+-- Verified against KOReader v2026.07.2 frontend/ui/screensaver.lua:
+--   - In Screensaver:show() (lines 488-492), image screensavers ("cover" and
+--     "random_image", including /mnt/us/wallpapers/out) call
+--     Screen:refreshFull(0, 0, screen_w, screen_h) to pre-flash white before
+--     UIManager:show(self.screensaver_widget, "full") (line 669) runs a second
+--     full dithered GC16 flash. Keep Screen:clear() (RAM fill, line 490) and
+--     skip only the redundant line 492 pre-flash.
+pcall(function()
+    local Screensaver = load_module("ui/screensaver")
+    if type(Screensaver) ~= "table"
+        or type(Screensaver.show) ~= "function"
+        or Screensaver._pw4_snappy_sleep_patched then
+        return
+    end
+
+    local orig_ss_show = Screensaver.show
+    Screensaver.show = function(self, ...)
+        local Screen = Device.screen
+        local is_image = type(self.modeIsImage) == "function" and self:modeIsImage()
+        local is_eink = type(Device.hasEinkScreen) ~= "function" or Device:hasEinkScreen()
+        if not is_image or not is_eink or type(Screen) ~= "table"
+            or type(Screen.refreshFull) ~= "function" then
+            return orig_ss_show(self, ...)
+        end
+
+        local had_refresh_full = rawget(Screen, "refreshFull") ~= nil
+        local orig_refresh_full = Screen.refreshFull
+        local restored = false
+        local function restore_refresh_full()
+            if not restored then
+                restored = true
+                restore_field(Screen, "refreshFull", had_refresh_full, orig_refresh_full)
+            end
+        end
+
+        Screen.refreshFull = function(scr, ...)
+            if scr == Screen then
+                restore_refresh_full()
+                return
+            end
+            return orig_refresh_full(scr, ...)
+        end
+
+        local ok, r1, r2 = pcall(orig_ss_show, self, ...)
+        restore_refresh_full()
+        if not ok then error(r1) end
+        return r1, r2
+    end
+    Screensaver._pw4_snappy_sleep_patched = true
+end)
+
+-- =========================================================================
+-- 11. Snappier Wi-Fi off toggle (Device / NetworkMgr:turnOffWifi)
+-- =========================================================================
+-- Verified against KOReader v2026.07.2 frontend/device/kindle/device.lua:
+--   - Kindle:initNetworkManager defines NetworkMgr:turnOffWifi (lines 441-447)
+--     with a blind UIManager:scheduleIn(2, complete_callback) delay (line 445)
+--     after async LIPC kindleEnableWifi(0).
+--   - NetworkMgr.isWifiOn uses sysfsWifiOn (/sys/class/net/wlan0, device.lua:523
+--     / network/manager.lua:206-209). Poll isWifiOn() non-blockingly every
+--     0.15 s up to the original 2 s cap so complete_callback (TouchMenu
+--     updateItems + NetworkDisconnected) runs as soon as wlan0 tears down.
+pcall(function()
+    local WIFI_OFF_POLL_S = 0.15
+
+    local function patch_network_mgr(nm)
+        if type(nm) ~= "table"
+            or type(nm.turnOffWifi) ~= "function"
+            or rawget(nm, "_pw4_snappy_wifi_off_patched") then
+            return
+        end
+
+        local orig_turn_off = nm.turnOffWifi
+        nm.turnOffWifi = function(self, complete_callback, ...)
+            if type(complete_callback) ~= "function"
+                or type(self.isWifiOn) ~= "function" then
+                return orig_turn_off(self, complete_callback, ...)
+            end
+
+            local UIManager = load_module("ui/uimanager")
+            if type(UIManager) ~= "table"
+                or type(UIManager.scheduleIn) ~= "function" then
+                return orig_turn_off(self, complete_callback, ...)
+            end
+
+            local had_sched = rawget(UIManager, "scheduleIn") ~= nil
+            local orig_sched = UIManager.scheduleIn
+            local intercepted_delay = nil
+
+            UIManager.scheduleIn = function(uimgr, delay, cb, ...)
+                if uimgr == UIManager and intercepted_delay == nil
+                    and type(delay) == "number" and delay > 0.5
+                    and cb == complete_callback then
+                    intercepted_delay = delay
+                    return
+                end
+                return orig_sched(uimgr, delay, cb, ...)
+            end
+
+            local ok, r1, r2 = pcall(orig_turn_off, self, complete_callback, ...)
+            restore_field(UIManager, "scheduleIn", had_sched, orig_sched)
+            if not ok then error(r1) end
+
+            if intercepted_delay ~= nil then
+                local max_delay = intercepted_delay
+                local max_polls = math.max(1, math.ceil(max_delay / WIFI_OFF_POLL_S) + 2)
+                local elapsed = 0
+                local polls = 0
+
+                local function poll_wifi_off()
+                    polls = polls + 1
+                    local ok_check, wifi_on = pcall(self.isWifiOn, self)
+                    if (ok_check and not wifi_on)
+                        or elapsed >= (max_delay - 1e-6)
+                        or polls >= max_polls then
+                        complete_callback()
+                        return
+                    end
+                    local step = math.min(WIFI_OFF_POLL_S, max_delay - elapsed)
+                    if step <= 1e-6 then
+                        complete_callback()
+                        return
+                    end
+                    elapsed = elapsed + step
+                    local ok_resched = pcall(UIManager.scheduleIn, UIManager, step, poll_wifi_off)
+                    if not ok_resched then
+                        complete_callback()
+                    end
+                end
+
+                local first_step = math.min(WIFI_OFF_POLL_S, max_delay)
+                elapsed = first_step
+                local ok_first = pcall(UIManager.scheduleIn, UIManager, first_step, poll_wifi_off)
+                if not ok_first then
+                    complete_callback()
+                end
+            end
+
+            return r1, r2
+        end
+        nm._pw4_snappy_wifi_off_patched = true
+    end
+
+    -- Wrap Device:initNetworkManager in case NetworkMgr is initialized after this patch.
+    if type(Device.initNetworkManager) == "function"
+        and not rawget(Device, "_pw4_snappy_init_nm_patched") then
+        local orig_init_nm = Device.initNetworkManager
+        Device.initNetworkManager = function(self, nm, ...)
+            local ok, r1, r2 = pcall(orig_init_nm, self, nm, ...)
+            if not ok then error(r1) end
+            pcall(patch_network_mgr, nm)
+            return r1, r2
+        end
+        Device._pw4_snappy_init_nm_patched = true
+    end
+
+    -- Also patch an already-loaded NetworkMgr without triggering eager NetworkMgr:init().
+    local loaded_nm = package and type(package.loaded) == "table"
+        and package.loaded["ui/network/manager"] or nil
+    if type(loaded_nm) == "table" then
+        patch_network_mgr(loaded_nm)
+    end
 end)
 
 log_info("PW4 snappy UI patch loaded")
