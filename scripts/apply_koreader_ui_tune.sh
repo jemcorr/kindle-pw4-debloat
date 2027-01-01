@@ -62,6 +62,7 @@ t["anti_alias_ui"] = false
 t["cre_header_auto_refresh"] = 0
 t["ges_hold_interval_ms"] = 320
 t["auto_restore_wifi"] = false
+t["start_with"] = "last"
 t["pw4_snappy_ui"] = true
 
 -- Close passwordless KOReader :2222 Dropbear (-n) in favor of key-only auth / :2223 recovery SSH

@@ -103,7 +103,7 @@ install_boot_hook() {
   fi
   mntroot rw
   cat << 'EOF' > /etc/upstart/pw4-perf.conf
-description "Auto-apply PW4 performance optimizations on boot (kindle-pw4-debloat)"
+description "Auto-apply PW4 performance optimizations and optional KOReader launch on boot (kindle-pw4-debloat)"
 start on started recovery-ssh
 task
 
@@ -111,6 +111,21 @@ script
   sleep 8
   if [ -f /mnt/us/extensions/hw-tune/PERSIST_ON_BOOT ] && [ -x /mnt/us/extensions/hw-tune/hw-tune.sh ]; then
     /mnt/us/extensions/hw-tune/hw-tune.sh active >/tmp/pw4-perf-boot.log 2>&1 || true
+  fi
+  if [ -f /mnt/us/extensions/hw-tune/AUTO_LAUNCH_KOREADER ] && [ -f /mnt/us/documents/koreader.sh ]; then
+    # Wait safely for framework/home_wait to settle (clears Upstart restart counters) before launching KOReader
+    i=0
+    while [ "$i" -lt 35 ]; do
+      if [ -f /var/local/upstart/lab126_gui.restarts ] && [ "$(cat /var/local/upstart/lab126_gui.restarts 2>/dev/null)" = "0" ]; then
+        break
+      fi
+      pidof cvm >/dev/null 2>&1 && [ "$i" -ge 10 ] && break
+      sleep 1
+      i=$((i + 1))
+    done
+    if ! pidof luajit >/dev/null 2>&1; then
+      nohup /bin/sh /mnt/us/documents/koreader.sh >/tmp/pw4-autolaunch.log 2>&1 </dev/null &
+    fi
   fi
 end script
 EOF

@@ -252,6 +252,7 @@ end
 local HW_TUNE_SH = "/mnt/us/extensions/hw-tune/hw-tune.sh"
 local PERF_ACTIVE_FLAG = "/tmp/pw4_perf_active"
 local PERSIST_BOOT_FLAG = "/mnt/us/extensions/hw-tune/PERSIST_ON_BOOT"
+local AUTO_LAUNCH_FLAG = "/mnt/us/extensions/hw-tune/AUTO_LAUNCH_KOREADER"
 local WFM_PROFILE_FILE = "/mnt/us/extensions/hw-tune/WFM_PROFILE"
 
 local function file_exists(path)
@@ -276,6 +277,10 @@ end
 
 local function is_persist_on_boot()
     return file_exists(PERSIST_BOOT_FLAG)
+end
+
+local function is_auto_launch_koreader()
+    return file_exists(AUTO_LAUNCH_FLAG)
 end
 
 local function get_wfm_profile()
@@ -313,6 +318,16 @@ local function toggle_persist_on_boot(enable)
             write_sysfs(PERSIST_BOOT_FLAG, "1")
         else
             os.remove(PERSIST_BOOT_FLAG)
+        end
+    end)
+end
+
+local function toggle_auto_launch_koreader(enable)
+    pcall(function()
+        if enable then
+            write_sysfs(AUTO_LAUNCH_FLAG, "1")
+        else
+            os.remove(AUTO_LAUNCH_FLAG)
         end
     end)
 end
@@ -357,9 +372,20 @@ local function make_speed_menu_item()
                 enabled_func = is_perf_active,
                 checked_func = is_persist_on_boot,
                 help_text = _("Automatically re-enables all PW4 performance optimizations on every boot (via /mnt/us/extensions/hw-tune/PERSIST_ON_BOOT). Uncheck to boot stock."),
-                separator = true,
                 callback = function(touchmenu_instance)
                     toggle_persist_on_boot(not is_persist_on_boot())
+                    update_menu(touchmenu_instance)
+                end,
+            },
+            {
+                text = _("  Auto-launch KOReader on boot"),
+                keep_menu_open = true,
+                check_callback_updates_menu = true,
+                checked_func = is_auto_launch_koreader,
+                help_text = _("Automatically launches KOReader after boot finishes (via /mnt/us/extensions/hw-tune/AUTO_LAUNCH_KOREADER). Exiting KOReader still returns to Kindle Home."),
+                separator = true,
+                callback = function(touchmenu_instance)
+                    toggle_auto_launch_koreader(not is_auto_launch_koreader())
                     update_menu(touchmenu_instance)
                 end,
             },

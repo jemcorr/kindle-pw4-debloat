@@ -900,4 +900,49 @@ pcall(function()
     end
 end)
 
+-- 8. Single-Redraw Instant Wake (skip redundant second full-screen flash)
+-- Under --framework_stop, Amazon's cvm framework is not running, so the extra
+-- UIManager:nextTick(setDirty("all", "full")) in Kindle:outofScreenSaver
+-- (device.lua:786) only adds a redundant ~477 ms GC16 flash on every wake.
+pcall(function()
+    if type(Device.outofScreenSaver) ~= "function"
+        or rawget(Device, "_pw4_snappy_wake_patched") then
+        return
+    end
+    local UIManager = load_module("ui/uimanager")
+    if type(UIManager) ~= "table" or type(UIManager.nextTick) ~= "function" then
+        return
+    end
+
+    -- Check once at startup whether Amazon's cvm framework is stopped (zero fork on wake).
+    local framework_stopped = false
+    pcall(function()
+        local rc = os.execute("pidof cvm >/dev/null 2>&1")
+        framework_stopped = (rc ~= 0 and rc ~= true)
+    end)
+
+    local orig_out = Device.outofScreenSaver
+    Device.outofScreenSaver = function(self, ...)
+        if not framework_stopped or not self.screen_saver_mode then
+            return orig_out(self, ...)
+        end
+        local orig_next_tick = UIManager.nextTick
+        local suppressed = false
+        UIManager.nextTick = function(um, fn, ...)
+            if not suppressed and type(fn) == "function" then
+                suppressed = true
+                return
+            end
+            return orig_next_tick(um, fn, ...)
+        end
+        local ok, r1, r2, r3 = pcall(orig_out, self, ...)
+        UIManager.nextTick = orig_next_tick
+        if not ok then
+            error(r1, 0)
+        end
+        return r1, r2, r3
+    end
+    Device._pw4_snappy_wake_patched = true
+end)
+
 log_info("PW4 snappy UI patch loaded")
