@@ -20,7 +20,7 @@ set -u
 
 CACHE_DIR="/mnt/us/koreader/cache"
 TMP_DIR="/var/tmp/koreader_cache"
-TMPFS_SIZE="48m"
+TMPFS_SIZE="96m"
 
 PROG="${0##*/}"
 
@@ -93,7 +93,7 @@ mount_cache() {
   preload_kb=$(du -sk "$CACHE_DIR" 2>/dev/null | awk '{print $1; exit}')
   preload_kb="${preload_kb:-0}"
   if [ -n "$(ls -A "$CACHE_DIR" 2>/dev/null)" ]; then
-    if [ "$preload_kb" -gt 40960 ] 2>/dev/null; then
+    if [ "$preload_kb" -gt 73728 ] 2>/dev/null; then
       log "existing cache is ${preload_kb} KiB; skipping preload for ${TMPFS_SIZE} tmpfs cap"
     else
       if ! cp -a "$CACHE_DIR/." "$TMP_DIR/" 2>/dev/null; then
