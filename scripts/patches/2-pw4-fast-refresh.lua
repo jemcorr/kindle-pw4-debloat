@@ -15,13 +15,6 @@ Modes:
              updates and dithered/image regions stay on stock waveforms.
              A clean GC16 full refresh is ensured every DFULL_REFRESH_COUNT pages,
              and UI refreshes fall through to stock GL16/GLR16 every 16 updates.
-  turbo    - A2 on non-dithered partial/UI/flashui/fast updates (rapid skimming / UI);
-             full and dithered updates stay on stock waveforms.
-             A clean GC16 full refresh is ensured every DFULL_REFRESH_COUNT pages,
-             and UI refreshes fall through to stock GL16/GLR16 every 16 updates.
-
-Optional companion toggle forces EPDC temperature_override to 34 C (bin 11),
-then restores 4096 (ambient) on suspend and exit.
 
 Menu location: Settings -> Device -> PW4 Speed Mode
 --]]--
@@ -51,30 +44,26 @@ end
 local gettext = load_module("gettext")
 local _ = type(gettext) == "function" and gettext or function(s) return s end
 
--- Keep clean GC16 full refreshes at least this often in fast/turbo modes.
+-- Keep clean GC16 full refreshes at least this often in fast mode.
 local DFULL_REFRESH_COUNT = 18
--- Fall through to stock refreshUIImp every N DU/A2 UI updates to prevent ghosting.
+-- Fall through to stock refreshUIImp every N DU UI updates to prevent ghosting.
 local UI_DU_CLEAN_EVERY = 16
 
 local TEMP_AMBIENT = 4096
-local TEMP_BIN11 = 34
 local TEMP_PATH = "/sys/devices/soc0/soc/2000000.aips-bus/20f4000.epdc/temperature_override"
 
 -- Fallback Rex waveform IDs (only used if Screen fields are missing).
 local WF_FALLBACK = {
     fast = 1,      -- WAVEFORM_MODE_DU
-    a2 = 6,        -- WAVEFORM_MODE_ZELDA_A2
     full = 2,      -- WAVEFORM_MODE_GC16
 }
 
 local VALID_MODES = {
     balanced = true,
     fast = true,
-    turbo = true,
 }
 
 local current_mode = "balanced"
-local temp_override_enabled = false
 local partial_count = 0
 local ui_du_count = 0
 local saved_full_refresh_count = nil
@@ -110,12 +99,6 @@ end
 
 local function restore_temp_ambient()
     pcall(write_sysfs, TEMP_PATH, TEMP_AMBIENT)
-end
-
-local function apply_temp_if_enabled()
-    if temp_override_enabled then
-        pcall(write_sysfs, TEMP_PATH, TEMP_BIN11)
-    end
 end
 
 local function request_full_refresh()
@@ -173,17 +156,6 @@ local function set_mode(mode)
     request_full_refresh()
 end
 
-local function set_temp_override(enabled)
-    temp_override_enabled = enabled == true
-    settings_set("pw4_speed_temp_override", temp_override_enabled)
-    if temp_override_enabled then
-        apply_temp_if_enabled()
-    else
-        restore_temp_ambient()
-    end
-    request_full_refresh()
-end
-
 local function waveform(screen, field, fallback)
     local ok, value = pcall(function() return screen[field] end)
     if ok and type(value) == "number" then return value end
@@ -203,7 +175,6 @@ end
 local orig_partial_imp = Screen.refreshPartialImp
 local orig_ui_imp = Screen.refreshUIImp
 local orig_flash_ui_imp = Screen.refreshFlashUIImp
-local orig_fast_imp = Screen.refreshFastImp
 local orig_full_imp = Screen.refreshFullImp
 local orig_flash_partial_imp = Screen.refreshFlashPartialImp
 
@@ -221,12 +192,7 @@ if type(orig_partial_imp) == "function" then
                     return true
                 end
             end
-            local wf
-            if current_mode == "fast" then
-                wf = waveform(self, "waveform_fast", WF_FALLBACK.fast)
-            else
-                wf = waveform(self, "waveform_a2", WF_FALLBACK.a2)
-            end
+            local wf = waveform(self, "waveform_fast", WF_FALLBACK.fast)
             return send_refresh(self, false, wf, x, y, w, h, dither)
         end)
         if ok and did == true then return end
@@ -236,19 +202,14 @@ end
 
 if type(orig_ui_imp) == "function" then
     Screen.refreshUIImp = function(self, x, y, w, h, dither)
-        if (current_mode == "fast" or current_mode == "turbo") and not dither then
+        if current_mode == "fast" and not dither then
             local next_count = ui_du_count + 1
             if UI_DU_CLEAN_EVERY > 0 and next_count >= UI_DU_CLEAN_EVERY then
                 ui_du_count = 0
                 return orig_ui_imp(self, x, y, w, h, dither)
             end
             local ok, did = pcall(function()
-                local wf
-                if current_mode == "fast" then
-                    wf = waveform(self, "waveform_fast", WF_FALLBACK.fast)
-                else
-                    wf = waveform(self, "waveform_a2", WF_FALLBACK.a2)
-                end
+                local wf = waveform(self, "waveform_fast", WF_FALLBACK.fast)
                 return send_refresh(self, false, wf, x, y, w, h, false)
             end)
             if ok and did == true then
@@ -262,25 +223,12 @@ end
 
 if type(orig_flash_ui_imp) == "function" then
     Screen.refreshFlashUIImp = function(self, x, y, w, h, dither)
-        if (current_mode == "fast" or current_mode == "turbo") and not dither then
+        if current_mode == "fast" and not dither then
             if type(self.refreshUIImp) == "function" then
                 return self:refreshUIImp(x, y, w, h, dither)
             end
         end
         return orig_flash_ui_imp(self, x, y, w, h, dither)
-    end
-end
-
-if type(orig_fast_imp) == "function" then
-    Screen.refreshFastImp = function(self, x, y, w, h, dither)
-        if current_mode == "turbo" and not dither then
-            local ok, did = pcall(function()
-                local wf = waveform(self, "waveform_a2", WF_FALLBACK.a2)
-                return send_refresh(self, false, wf, x, y, w, h, dither)
-            end)
-            if ok and did == true then return end
-        end
-        return orig_fast_imp(self, x, y, w, h, dither)
     end
 end
 
@@ -458,27 +406,6 @@ local function make_speed_menu_item()
                     update_menu(touchmenu_instance)
                 end,
             },
-            {
-                text = _("Refresh: Turbo (A2, skimming/UI)"),
-                keep_menu_open = true,
-                check_callback_updates_menu = true,
-                checked_func = function() return current_mode == "turbo" end,
-                callback = function(touchmenu_instance)
-                    pcall(set_mode, "turbo")
-                    update_menu(touchmenu_instance)
-                end,
-            },
-            {
-                text = _("EPDC temperature override (34 C, bin 11)"),
-                keep_menu_open = true,
-                check_callback_updates_menu = true,
-                checked_func = function() return temp_override_enabled end,
-                help_text = _("Forces EPDC temperature_override to 34 C (bin 11) for stock waveform speedup. Restores 4096 (ambient) on suspend and exit."),
-                callback = function(touchmenu_instance)
-                    pcall(set_temp_override, not temp_override_enabled)
-                    update_menu(touchmenu_instance)
-                end,
-            },
         },
     }
 end
@@ -505,50 +432,20 @@ end
 pcall(patch_menu_module, "apps/reader/modules/readermenu")
 pcall(patch_menu_module, "apps/filemanager/filemanagermenu")
 
--- Device lifecycle hooks: always restore 4096 on suspend/exit, reapply 34 C on resume.
-
-local function install_device_hooks()
-    local orig_into = Device.intoScreenSaver
-    if type(orig_into) == "function" then
-        Device.intoScreenSaver = function(self, ...)
-            restore_temp_ambient()
-            local ok, err = pcall(orig_into, self, ...)
-            if not ok then error(err) end
-        end
-    end
-
-    local orig_out = Device.outofScreenSaver
-    if type(orig_out) == "function" then
-        Device.outofScreenSaver = function(self, ...)
-            local ok, err = pcall(orig_out, self, ...)
-            apply_temp_if_enabled()
-            if not ok then error(err) end
-        end
-    end
-
-    local orig_exit = Device.exit
-    if type(orig_exit) == "function" then
-        Device.exit = function(self, ...)
-            restore_temp_ambient()
-            local ok, err = pcall(orig_exit, self, ...)
-            if not ok then error(err) end
-        end
-    end
-end
-
--- Restore saved state on startup.
+-- Restore saved state on startup (always reset EPDC temp override to ambient).
 
 local saved_mode = settings_get("pw4_speed_mode", "balanced")
+if saved_mode == "turbo" then
+    saved_mode = "fast"
+    settings_set("pw4_speed_mode", "fast")
+end
 if type(saved_mode) == "string" and VALID_MODES[saved_mode] then
     current_mode = saved_mode
 end
-temp_override_enabled = settings_get("pw4_speed_temp_override", false) == true
 
 if current_mode ~= "balanced" then
     enable_fast_cadence()
 end
-apply_temp_if_enabled()
-pcall(install_device_hooks)
+restore_temp_ambient()
 
-log_info("PW4 speed patch loaded: mode=" .. tostring(current_mode)
-    .. " temp_override=" .. tostring(temp_override_enabled))
+log_info("PW4 speed patch loaded: mode=" .. tostring(current_mode))
