@@ -11,10 +11,11 @@ Measured on PW4 (amzn,imx6sll-rex, FW 5.18.1):
 
 Modes:
   balanced - stock KOReader waveform selection (GLR16 partial, GC16 full)
-  fast     - DU on non-dithered partial (text) and UI/flashui updates; GC16 full
-             updates and dithered/image regions stay on stock waveforms.
-             A clean GC16 full refresh is ensured every DFULL_REFRESH_COUNT pages,
-             and UI refreshes fall through to stock GL16/GLR16 every 16 updates.
+  fast     - DU on non-dithered partial (book text) updates; UI menus stay on
+             16-gray GL16/GLR16 (239 ms on fast_wfm_ultra.wrf) so grayed-out
+             disabled items and separators stay visible; flashui routes to
+             non-flashing UI. A clean GC16 full refresh is ensured every
+             DFULL_REFRESH_COUNT pages.
 
 Menu location: Settings -> Device -> PW4 Speed Mode
 --]]--
@@ -201,24 +202,9 @@ if type(orig_partial_imp) == "function" then
 end
 
 if type(orig_ui_imp) == "function" then
-    Screen.refreshUIImp = function(self, x, y, w, h, dither)
-        if current_mode == "fast" and not dither then
-            local next_count = ui_du_count + 1
-            if UI_DU_CLEAN_EVERY > 0 and next_count >= UI_DU_CLEAN_EVERY then
-                ui_du_count = 0
-                return orig_ui_imp(self, x, y, w, h, dither)
-            end
-            local ok, did = pcall(function()
-                local wf = waveform(self, "waveform_fast", WF_FALLBACK.fast)
-                return send_refresh(self, false, wf, x, y, w, h, false)
-            end)
-            if ok and did == true then
-                ui_du_count = next_count
-                return
-            end
-        end
-        return orig_ui_imp(self, x, y, w, h, dither)
-    end
+    -- Keep UI menus on 16-gray GL16/GLR16 (239 ms on fast_wfm_ultra.wrf) so
+    -- disabled items (COLOR_DARK_GRAY) and gray separators never threshold to white.
+    Screen.refreshUIImp = orig_ui_imp
 end
 
 if type(orig_flash_ui_imp) == "function" then
